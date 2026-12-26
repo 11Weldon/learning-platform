@@ -1,0 +1,21 @@
+# Общие настройки. Профиль по умолчанию — dev.
+spring:
+  application:
+    name: learning-platform
+  profiles:
+    default: dev
+  jpa:
+    # Сессия не держится открытой в веб-слое: ленивые связи грузятся явно в сервисах
+    open-in-view: false
+    properties:
+      hibernate:
+        format_sql: true
+
+server:
+  port: ${SERVER_PORT:8080}
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+    operations-sorter: alpha
+    tags-sorter: alpha

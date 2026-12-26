@@ -1,0 +1,17 @@
+# Разработка: PostgreSQL, параметры берутся из переменных окружения.
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/learning_platform}
+    username: ${DB_USERNAME:postgres}
+    # Значения по умолчанию нет намеренно: пароль не хранится в репозитории
+    password: ${DB_PASSWORD}
+  jpa:
+    hibernate:
+      ddl-auto: ${DDL_AUTO:update}
+
+app:
+  demo-data: ${DEMO_DATA:true}
+
+logging:
+  level:
+    ru.learn.platform: ${LOG_LEVEL:INFO}

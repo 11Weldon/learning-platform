@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Учебная платформа</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 860px; margin: 24px auto; padding: 0 16px; color: #1d2430; }
+  section { border: 1px solid #d9dee6; border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; }
+  h2 { font-size: 1.1rem; margin: 4px 0 12px; }
+  select, button, textarea { font: inherit; padding: 6px 8px; margin: 2px 0; }
+  textarea { width: 100%; box-sizing: border-box; }
+  button { cursor: pointer; }
+  fieldset { margin: 8px 0; border: 1px solid #d9dee6; }
+  label { display: block; }
+  #message { position: sticky; top: 0; padding: 8px 12px; background: #eef3ff; border-radius: 6px; }
+</style>
+</head>
+<body>
+<h1>Учебная платформа</h1>
+<p><a href="/swagger-ui.html">Swagger UI — весь REST API</a></p>
+<p id="message">Выберите студента и курс.</p>
+
+<section>
+  <h2>Студент и курс</h2>
+  <select id="student"></select>
+  <select id="course"></select>
+  <button id="enroll">Записаться</button>
+  <button id="unenroll">Отписаться</button>
+  <div id="structure"></div>
+</section>
+
+<section>
+  <h2>Домашнее задание</h2>
+  <select id="assignment"></select>
+  <textarea id="answer" rows="3" placeholder="Текст решения"></textarea>
+  <button id="submit">Отправить решение</button>
+  <ul id="submissions"></ul>
+</section>
+
+<section>
+  <h2>Тест</h2>
+  <form id="quiz"></form>
+  <ul id="results"></ul>
+</section>
+
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, text) => { const node = document.createElement(tag); if (text) node.textContent = text; return node; };
+const say = text => { $('message').textContent = text; };
+
+async function api(path, method = 'GET', body) {
+  const response = await fetch('/api' + path, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : {},
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const data = response.status === 204 ? null : await response.json();
+  if (!response.ok) {
+    const details = data.errors ? ': ' + Object.values(data.errors).join(', ') : '';
+    throw new Error(data.detail + details);
+  }
+  return data;
+}
+
+function fill(select, items, label) {
+  select.replaceChildren(...items.map(item => new Option(label(item), item.id)));
+}
+
+async function loadCourse() {
+  const id = $('course').value;
+  const details = await api(`/courses/${id}`);
+  const list = el('ul');
+  const assignments = [];
+  let quizId = null;
+  for (const module of details.modules) {
+    const item = el('li', module.title);
+    const lessons = el('ul');
+    for (const lesson of module.lessons) {
+      lessons.append(el('li', lesson.title));
+      assignments.push(...await api(`/lessons/${lesson.id}/assignments`));
+    }
+    item.append(lessons);
+    list.append(item);
+    quizId = quizId || module.quizId;
+  }
+  $('structure').replaceChildren(el('p', 'Преподаватель: ' + details.course.teacher), list);
+  fill($('assignment'), assignments, a => a.title);
+  await loadQuiz(quizId);
+  await loadHistory();
+}
+
+async function loadQuiz(quizId) {
+  const form = $('quiz');
+  form.replaceChildren(el('p', 'У курса нет теста.'));
+  if (!quizId) return;
+  const quiz = await api(`/quizzes/${quizId}`);
+  form.replaceChildren(el('p', quiz.title));
+  form.dataset.id = quiz.id;
+  for (const question of quiz.questions) {
+    const set = el('fieldset');
+    set.append(el('legend', question.text));
+    for (const option of question.options) {
+      const input = el('input');
+      input.type = question.type === 'SINGLE_CHOICE' ? 'radio' : 'checkbox';
+      input.name = question.id;
+      input.value = option.id;
+      const label = el('label');
+      label.append(input, ' ' + option.text);
+      set.append(label);
+    }
+    form.append(set);
+  }
+  form.append(el('button', 'Отправить ответы'));
+}
+
+async function loadHistory() {
+  const student = $('student').value;
+  const submissions = await api(`/users/${student}/submissions`);
+  $('submissions').replaceChildren(...submissions.map(s => el('li',
+    `${s.assignmentTitle}: ${s.status === 'GRADED' ? s.score + ' баллов. ' + (s.feedback || '') : 'на проверке'}`)));
+  const results = await api(`/users/${student}/quiz-results`);
+  $('results').replaceChildren(...results.map(r => el('li', `${r.quizTitle}: ${r.score}/${r.totalQuestions} (${r.percent}%)`)));
+}
+
+function run(action, success) {
+  return async event => {
+    event.preventDefault();
+    try {
+      await action();
+      if (success) say(success);
+    } catch (error) {
+      say('Ошибка: ' + error.message);
+    }
+  };
+}
+
+const enrollPath = () => `/courses/${$('course').value}/enroll?user=${$('student').value}`;
+$('enroll').onclick = run(() => api(enrollPath(), 'POST'), 'Вы записаны на курс');
+$('unenroll').onclick = run(() => api(enrollPath(), 'DELETE'), 'Вы отписаны от курса');
+$('submit').onclick = run(async () => {
+  await api(`/assignments/${$('assignment').value}/submit`, 'POST',
+    { studentId: Number($('student').value), content: $('answer').value });
+  await loadHistory();
+}, 'Решение отправлено');
+$('quiz').onsubmit = run(async () => {
+  const answers = {};
+  for (const input of $('quiz').querySelectorAll('input:checked')) {
+    (answers[input.name] ||= []).push(Number(input.value));
+  }
+  await api(`/quizzes/${$('quiz').dataset.id}/take`, 'POST', { studentId: Number($('student').value), answers });
+  await loadHistory();
+}, 'Тест пройден');
+$('course').onchange = run(loadCourse);
+$('student').onchange = run(loadHistory);
+
+run(async () => {
+  fill($('student'), await api('/users?role=STUDENT'), u => u.name);
+  fill($('course'), await api('/courses'), c => c.title);
+  await loadCourse();
+})(new Event('load'));
+</script>
+</body>
+</html>
